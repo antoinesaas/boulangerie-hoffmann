@@ -1,5 +1,6 @@
 "use server"
 
+import { headers } from "next/headers"
 import { redirect } from "next/navigation"
 import { ACCUEIL_PAR_ROLE, estRole } from "@/lib/roles"
 import { adminConfigure, createAdminClient } from "@/lib/supabase/admin"
@@ -94,4 +95,47 @@ export async function patronExiste(): Promise<boolean> {
     .select("id", { count: "exact", head: true })
     .eq("role", "admin")
   return (count ?? 0) > 0
+}
+
+export interface EtatOubli {
+  envoye?: boolean
+  erreur?: string
+  email?: string
+}
+
+/**
+ * « Mot de passe oublié » : envoie le lien de réinitialisation, uniquement pour un compte patron actif.
+ * La réponse est la même que le compte existe ou non (on ne révèle pas quels emails ont un compte).
+ */
+export async function demanderReinitialisation(_etat: EtatOubli, formData: FormData): Promise<EtatOubli> {
+  const email = String(formData.get("email") ?? "").trim().toLowerCase()
+  if (!email || !email.includes("@")) return { erreur: "Entrez l'email du compte patron.", email }
+
+  if (!adminConfigure) return { erreur: "Réinitialisation indisponible : configuration serveur incomplète.", email }
+  const { count } = await createAdminClient()
+    .from("profils")
+    .select("id", { count: "exact", head: true })
+    .eq("role", "admin")
+    .eq("actif", true)
+    .eq("email", email)
+  const patron = (count ?? 0) > 0
+
+  if (patron) {
+    const entetes = await headers()
+    const hote = entetes.get("x-forwarded-host") ?? entetes.get("host")
+    const protocole = entetes.get("x-forwarded-proto") ?? (hote?.startsWith("localhost") ? "http" : "https")
+    const supabase = await createClient()
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${protocole}://${hote}/auth/confirmer?suite=/auth/nouveau-mot-de-passe`,
+    })
+    if (error) {
+      console.error("[mot de passe oublié]", error.code, error.message)
+      if (error.code === "over_email_send_rate_limit" || error.status === 429) {
+        return { erreur: "Trop de demandes. Réessayez dans une heure.", email }
+      }
+      return { erreur: "Envoi impossible pour le moment. Réessayez plus tard.", email }
+    }
+  }
+
+  return { envoye: true, email }
 }

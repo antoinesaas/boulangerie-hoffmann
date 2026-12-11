@@ -1,6 +1,7 @@
 "use client"
 
 import { Loader2Icon } from "lucide-react"
+import Link from "next/link"
 import { useActionState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
@@ -30,7 +31,15 @@ export function FormConnexion() {
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="mot_de_passe">Mot de passe</Label>
+            <div className="flex items-baseline justify-between gap-2">
+              <Label htmlFor="mot_de_passe">Mot de passe</Label>
+              <Link
+                href="/login/oublie"
+                className="-my-2 py-2 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground"
+              >
+                Mot de passe oublié ?
+              </Link>
+            </div>
             <ChampMotDePasse
               id="mot_de_passe"
               name="mot_de_passe"

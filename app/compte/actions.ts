@@ -1,6 +1,7 @@
 "use server"
 
 import { createClient as createClientSansSession } from "@supabase/supabase-js"
+import { redirect } from "next/navigation"
 import { getSession } from "@/lib/auth"
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "@/lib/supabase/env"
 import { createClient } from "@/lib/supabase/server"
@@ -52,4 +53,37 @@ export async function changerMonMotDePasse(actuel: string, nouveau: string): Pro
     }
   }
   return { ok: true }
+}
+
+export interface EtatNouveauMotDePasse {
+  erreur?: string
+}
+
+/** Après le lien « mot de passe oublié » : le patron choisit son nouveau mot de passe. */
+export async function definirNouveauMotDePasse(
+  _etat: EtatNouveauMotDePasse,
+  formData: FormData,
+): Promise<EtatNouveauMotDePasse> {
+  const nouveau = String(formData.get("mot_de_passe") ?? "")
+  const confirmation = String(formData.get("confirmation") ?? "")
+  const session = await getSession()
+  if (!session || session.profil.role !== "admin") {
+    return { erreur: "Le lien a expiré. Redemandez un email depuis « Mot de passe oublié »." }
+  }
+  if (nouveau.length < 8) return { erreur: "Le mot de passe doit faire au moins 8 caractères." }
+  if (nouveau !== confirmation) return { erreur: "Les deux mots de passe sont différents." }
+
+  const supabase = await createClient()
+  const { error } = await supabase.auth.updateUser({ password: nouveau })
+  if (error) {
+    return {
+      erreur:
+        error.code === "same_password"
+          ? "C'est l'ancien mot de passe : choisissez-en un nouveau."
+          : error.code === "weak_password"
+            ? "Mot de passe trop simple : allongez-le ou mélangez lettres et chiffres."
+            : "Changement impossible pour le moment. Réessayez.",
+    }
+  }
+  redirect("/admin")
 }
