@@ -7,7 +7,7 @@ import {
   cleProduction,
   commandesPretes,
   grouperParDestination,
-  notesParProduit,
+  planProduction,
   productionParDestination,
   recapProduction,
   sommeProduits,
@@ -32,6 +32,7 @@ function commande(
   lignes: [keyof typeof PRODUITS, number][],
   statut: StatutCommande = "en_attente",
   notes: string | null = null,
+  notesLignes: Partial<Record<keyof typeof PRODUITS, string>> = {},
 ): CommandeDetail {
   n++
   const clientId = `c-${client.nom}`
@@ -57,6 +58,7 @@ function commande(
       quantite: q,
       prix_unitaire_ht: 1,
       tva: 5.5,
+      note: notesLignes[p] ?? null,
       produit: PRODUITS[p],
     })),
   }
@@ -196,17 +198,63 @@ describe("Commandes prêtes chez la vendeuse", () => {
   })
 })
 
-describe("Notes sous le produit concerné", () => {
-  it("« bien cuite » de M. Bertrand apparaît sous la baguette tradition de Coffret, avec la quantité", () => {
-    const coffret = grouperParDestination(journee(), BOUTIQUES).find((x) => x.nom === "Coffret")!
-    const notes = notesParProduit(coffret)
-    assert.deepEqual(notes.get("p-trad"), [{ commande_id: "cmd-2", note: "bien cuite", client: "M. Bertrand", quantite: 1 }])
-    assert.equal(notes.get("p-croissant"), undefined)
+describe("Feuille du fornil : quoi produire et où l'envoyer", () => {
+  it("une ligne par produit avec le total et la part de chaque destination", () => {
+    const { par } = production(journee())
+    const trad = planProduction(par).find((p) => p.nom === "Baguette tradition")!
+    assert.equal(trad.reste, 141)
+    assert.deepEqual(
+      trad.parts.map((x) => [x.nom, x.total, x.livraison]),
+      [
+        ["Coffret", 91, false],
+        ["Merveille", 30, false],
+        ["Armée", 20, true],
+      ],
+    )
+  })
+
+  it("valider la part de Coffret baisse le reste de la ligne, les autres parts restent à faire", () => {
+    const { par } = production(journee(), new Map([[cleProduction("pdv-coffret", "p-trad"), 91]]))
+    const trad = planProduction(par).find((p) => p.nom === "Baguette tradition")!
+    assert.equal(trad.reste, 50)
+    assert.deepEqual(
+      trad.parts.filter((x) => x.reste > 0).map((x) => x.nom),
+      ["Merveille", "Armée"],
+    )
+  })
+
+  it("la note « bien cuite » de M. Bertrand est sous la baguette, avec la boutique où elle part", () => {
+    const { par } = production(journee())
+    const plan = planProduction(par)
+    assert.deepEqual(plan.find((p) => p.nom === "Baguette tradition")!.notes, [
+      { commande_id: "cmd-2", destination: "Coffret", client: "M. Bertrand", quantite: 1, note: "bien cuite" },
+    ])
+    assert.equal(plan.find((p) => p.nom === "Croissant")!.notes.length, 0)
+  })
+
+  it("une note saisie sur un produit ne s'affiche que sous ce produit", () => {
+    const cmds = [
+      ...journee(),
+      commande({ nom: "Mme Roux", type: "occasionnel" }, "pdv-merveille", [["trad", 2], ["croissant", 3]], "en_attente", null, {
+        croissant: "pas trop cuits",
+      }),
+    ]
+    const plan = planProduction(production(cmds).par)
+    assert.deepEqual(
+      plan.find((p) => p.nom === "Croissant")!.notes.map((x) => [x.destination, x.client, x.quantite, x.note]),
+      [["Merveille", "Mme Roux", 3, "pas trop cuits"]],
+    )
+    assert.ok(!plan.find((p) => p.nom === "Baguette tradition")!.notes.some((x) => x.client === "Mme Roux"))
+  })
+
+  it("une tournée n'affiche pas de nom de client en double (la destination suffit)", () => {
+    const cmds = [...journee(), commande({ nom: "Relais", type: "tournee" }, "pdv-coffret", [["campagne", 4]], "en_attente", "tranché")]
+    const note = planProduction(production(cmds).par).find((p) => p.nom === "Pain de campagne")!.notes[0]
+    assert.deepEqual([note.destination, note.client, note.note], ["Relais", null, "tranché"])
   })
 
   it("la note disparaît une fois la commande prête", () => {
     const cmds = journee().map((c) => (c.client?.nom === "M. Bertrand" ? { ...c, statut: "preparee" as const } : c))
-    const coffret = grouperParDestination(cmds, BOUTIQUES).find((x) => x.nom === "Coffret")!
-    assert.equal(notesParProduit(coffret).size, 0)
+    assert.equal(planProduction(production(cmds).par).find((p) => p.nom === "Baguette tradition")!.notes.length, 0)
   })
 })

@@ -22,7 +22,7 @@ alter default privileges in schema public grant all on sequences to anon, authen
 create publication supabase_realtime;
 `;
 await db.exec(stub);
-for (const f of ["20261024000001_schema.sql", "20261024000002_rls.sql", "20261024000003_vues_ca_agregees.sql", "20261024000004_index_clients.sql", "20261024000005_appareils.sql", "20261026000006_habituelles_production.sql", "20261026000007_production_par_destination.sql"]) {
+for (const f of ["20261024000001_schema.sql", "20261024000002_rls.sql", "20261024000003_vues_ca_agregees.sql", "20261024000004_index_clients.sql", "20261024000005_appareils.sql", "20261026000006_habituelles_production.sql", "20261026000007_production_par_destination.sql", "20261211000008_note_par_produit.sql"]) {
   await db.exec(readFileSync(`${root}/supabase/migrations/${f}`, "utf8"));
   console.log("OK migration", f);
 }
@@ -187,5 +187,14 @@ await expect("vendeur ne touche pas à la production", () => as("vendeur", `inse
 await expect("vendeur crée un client tournée", () => as("vendeur", `insert into clients (nom, type) values ('Tournée test', 'tournee') returning type`));
 await expect("vendeur ne crée pas de client pro", () => as("vendeur", `insert into clients (nom, type) values ('Pro', 'professionnel')`), true);
 await expect("anon ne lit pas les habitudes", async () => { await db.exec(`set role anon`); try { return await db.query(`select * from commandes_recurrentes`); } finally { await db.exec(`reset role`); } }, true);
+// --- Note par produit ---
+const lignesNote = JSON.stringify([{ produit_id: prod["Baguette tradition"], quantite: 1, note: "  bien cuite " }, { produit_id: prod["Croissant"], quantite: 2 }]);
+const cNote = "22222222-2222-2222-2222-222222222222";
+await expect("vendeur crée une commande avec une note sur la baguette", () => as("vendeur", `select creer_commande($1,$2,current_date+2,$3::jsonb) as id`, [cNote, cli["Armée"], lignesNote]));
+const notesLignes = (await db.query(`select p.nom, l.note from lignes_commande l join produits p on p.id = l.produit_id where commande_id=$1 order by p.nom`, [cNote])).rows;
+check("la note reste sur la baguette seulement", notesLignes.find((r) => r.nom === "Baguette tradition")?.note === "bien cuite" && notesLignes.find((r) => r.nom === "Croissant")?.note === null, notesLignes);
+const recNote = (await as("vendeur", `select creer_commande(gen_random_uuid(),$1,current_date+1,$2::jsonb,null,null,'{1,4}'::smallint[]) as id`, [cli["Coffret"], lignesNote])).rows[0].id;
+const notesRec = (await db.query(`select distinct l.note from lignes_commande l join commandes c on c.id = l.commande_id join commandes_recurrentes r on r.id = c.recurrente_id where r.client_id=$1 and l.produit_id=$2 and r.created_at > now() - interval '1 minute' and l.note is not null`, [cli["Coffret"], prod["Baguette tradition"]])).rows;
+check("habituelle : la note suit la baguette chaque semaine", notesRec.length === 1 && notesRec[0].note === "bien cuite", { recNote, notesRec });
 console.log(`\n${ok} OK, ${ko} KO`);
 process.exit(ko ? 1 : 0);

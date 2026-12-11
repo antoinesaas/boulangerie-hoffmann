@@ -173,6 +173,14 @@ function useAppliquerStatut(majLocale: (id: string, patch: Partial<CommandeDetai
   )
 }
 
+/** Commandes du jour rangées par ce que la vendeuse a à faire : d'abord celles prêtes à donner. */
+const GROUPES_STATUT: { statut: StatutCommande; titre: string; aide: string }[] = [
+  { statut: "preparee", titre: "Prêtes", aide: "à donner au client" },
+  { statut: "en_attente", titre: "Au fornil", aide: "en préparation" },
+  { statut: "livree", titre: "Livrées", aide: "" },
+  { statut: "annulee", titre: "Annulées", aide: "" },
+]
+
 /** Onglet « Par jour » : la semaine à venir + calendrier. */
 function ParJour({ pdv, afficherPointDeVente }: { pdv: string | null; afficherPointDeVente: boolean }) {
   const [jour] = useState(aujourdhui)
@@ -212,17 +220,29 @@ function ParJour({ pdv, afficherPointDeVente }: { pdv: string | null; afficherPo
           <p className="text-sm text-muted-foreground">
             {visibles.length} commande{visibles.length > 1 ? "s" : ""} · {formatPrix(totalJour)} TTC
           </p>
-          <div className="space-y-3">
-            {visibles.map((c) => (
-              <CarteCommande
-                key={c.id}
-                commande={c}
-                afficherDate={false}
-                afficherPointDeVente={afficherPointDeVente}
-                actions={<ActionsCommande c={c} appliquer={(x, st) => void appliquer(x, st)} />}
-              />
-            ))}
-          </div>
+          {GROUPES_STATUT.map(({ statut, titre, aide }) => {
+            const groupe = visibles.filter((c) => c.statut === statut)
+            if (groupe.length === 0) return null
+            return (
+              <section key={statut} className="space-y-3">
+                <h2 className="flex items-baseline gap-2">
+                  <span className="text-lg font-bold">
+                    {titre} ({groupe.length})
+                  </span>
+                  <span className="text-sm text-muted-foreground">{aide}</span>
+                </h2>
+                {groupe.map((c) => (
+                  <CarteCommande
+                    key={c.id}
+                    commande={c}
+                    afficherDate={false}
+                    afficherPointDeVente={afficherPointDeVente}
+                    actions={<ActionsCommande c={c} appliquer={(x, st) => void appliquer(x, st)} />}
+                  />
+                ))}
+              </section>
+            )
+          })}
         </>
       )}
     </div>

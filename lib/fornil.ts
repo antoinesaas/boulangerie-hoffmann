@@ -148,24 +148,61 @@ export function commandesPretes(d: Destination, lignes: LigneAProduire[]): Comma
   return aPreparer(d).filter((c) => c.lignes.length > 0 && c.lignes.every((l) => finis.has(l.produit_id)))
 }
 
-export interface NoteProduit {
+export interface NoteFornil {
   commande_id: string
-  note: string
+  /** Où part ce produit : la boutique, ou le client livré. */
+  destination: string
   client: string | null
   quantite: number
+  note: string
 }
 
-/** Notes des commandes à préparer, rangées sous chaque produit concerné (« 1 bien cuite — M. Bertrand »). */
-export function notesParProduit(d: Destination): Map<string, NoteProduit[]> {
-  const parProduit = new Map<string, NoteProduit[]>()
-  for (const c of aPreparer(d)) {
-    const note = c.notes?.trim()
-    if (!note) continue
-    for (const l of c.lignes) {
-      const liste = parProduit.get(l.produit_id) ?? []
-      liste.push({ commande_id: c.id, note, client: c.client?.nom ?? null, quantite: Number(l.quantite) })
-      parProduit.set(l.produit_id, liste)
+export interface PartDestination {
+  cle: string
+  nom: string
+  livraison: boolean
+  total: number
+  faite: number
+  reste: number
+}
+
+/** Une ligne de la feuille du fornil : un produit, combien en faire en tout, et où chaque part doit partir. */
+export interface ProduitAProduire extends LigneAProduire {
+  parts: PartDestination[]
+  notes: NoteFornil[]
+}
+
+/**
+ * Feuille de production : une ligne par produit (dans l'ordre du catalogue), avec le reste à faire
+ * et sa répartition par destination (« 163 trads : Coffret 91 · Merveille 30 · Armée 20… »).
+ * Les notes viennent du produit (« bien cuite ») ou, à défaut, de la commande.
+ */
+export function planProduction(par: ProductionDestination[]): ProduitAProduire[] {
+  const parProduit = new Map<string, ProduitAProduire>()
+  for (const { destination: d, lignes } of par) {
+    for (const l of lignes) {
+      const p = parProduit.get(l.produit_id) ?? { ...l, quantite: 0, total: 0, faite: 0, reste: 0, parts: [], notes: [] }
+      p.total = arrondi(p.total + l.total)
+      p.quantite = p.total
+      p.faite = arrondi(p.faite + l.faite)
+      p.reste = arrondi(p.reste + l.reste)
+      p.parts.push({ cle: d.cle, nom: d.nom, livraison: d.livraison, total: l.total, faite: l.faite, reste: l.reste })
+      parProduit.set(l.produit_id, p)
+    }
+    for (const c of aPreparer(d)) {
+      for (const l of c.lignes) {
+        const note = (l.note ?? c.notes)?.trim()
+        const p = parProduit.get(l.produit_id)
+        if (!note || !p) continue
+        p.notes.push({
+          commande_id: c.id,
+          destination: d.nom,
+          client: d.livraison ? null : (c.client?.nom ?? null),
+          quantite: Number(l.quantite),
+          note,
+        })
+      }
     }
   }
-  return parProduit
+  return [...parProduit.values()].sort((a, b) => a.ordre - b.ordre || a.nom.localeCompare(b.nom, "fr"))
 }

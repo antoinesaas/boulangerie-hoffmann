@@ -1,6 +1,6 @@
 "use client"
 
-import { CalendarIcon, Loader2Icon, MinusIcon, PlusIcon, RepeatIcon, SendIcon, StoreIcon } from "lucide-react"
+import { CalendarIcon, Loader2Icon, MessageSquareIcon, MinusIcon, PlusIcon, RepeatIcon, SendIcon, StoreIcon, XIcon } from "lucide-react"
 import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -25,6 +25,8 @@ import {
   calcTTC,
   cn,
   formatDate,
+  formatJourMoisCourt,
+  formatJourSemaine,
   formatPrix,
   formatQuantite,
   formatUnite,
@@ -76,6 +78,10 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
   }
   const [quantites, setQuantites] = useState<Record<string, number>>({})
   const [notes, setNotes] = useState("")
+  const [noteGenerale, setNoteGenerale] = useState(false)
+  // Précision par produit (« bien cuite ») : c'est ce que le fornil voit sous la ligne du produit.
+  const [notesLignes, setNotesLignes] = useState<Record<string, string>>({})
+  const [noteOuverte, setNoteOuverte] = useState<string | null>(null)
   const [pdvId, setPdvId] = useState(pointDeVenteFixe?.id ?? pointsDeVente[0]?.id ?? "")
   const [confirmation, setConfirmation] = useState(false)
   const [envoi, setEnvoi] = useState(false)
@@ -104,7 +110,7 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
 
   const lignes = produits
     .filter((p) => (quantites[p.id] ?? 0) > 0)
-    .map((p) => ({ produit: p, quantite: quantites[p.id], prix_ht: p.prix_ht, tva: p.tva }))
+    .map((p) => ({ produit: p, quantite: quantites[p.id], prix_ht: p.prix_ht, tva: p.tva, note: notesLignes[p.id]?.trim() || null }))
   const total = totalLignes(lignes)
   const nbArticles = lignes.reduce((s, l) => s + l.quantite, 0)
   const pdvNom = pointDeVenteFixe?.nom ?? pointsDeVente.find((p) => p.id === pdvId)?.nom ?? ""
@@ -121,6 +127,9 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
     setClient(null)
     setQuantites({})
     setNotes("")
+    setNoteGenerale(false)
+    setNotesLignes({})
+    setNoteOuverte(null)
     setDate(ajouterJours(aujourdhui(), 1))
     setRepeter(false)
     setJoursRepet([])
@@ -134,7 +143,7 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
       p_id: uuid(),
       p_client_id: client.id,
       p_date_livraison: date,
-      p_lignes: lignes.map((l) => ({ produit_id: l.produit.id, quantite: l.quantite })),
+      p_lignes: lignes.map((l) => ({ produit_id: l.produit.id, quantite: l.quantite, note: l.note })),
       p_notes: notes.trim() || null,
       p_point_de_vente_id: pointDeVenteFixe?.id ?? pdvId,
       p_jours_semaine: joursEffectifs.length ? joursEffectifs : null,
@@ -169,22 +178,16 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
     }
   }
 
-  const raccourcisDate = [
-    { libelle: "Aujourd'hui", valeur: aujourdhui() },
-    { libelle: "Demain", valeur: ajouterJours(aujourdhui(), 1) },
-    { libelle: "Après-demain", valeur: ajouterJours(aujourdhui(), 2) },
-  ]
+  const manque = !client ? "Choisissez un client" : lignes.length === 0 ? "Ajoutez des produits" : null
 
   return (
     <div className="space-y-4 px-4 pt-4">
-      {/* 1. Point de vente */}
-      <section className="rounded-xl border bg-background p-4">
-        <Label className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
-          <StoreIcon className="size-4" /> Point de vente
-        </Label>
-        {pointDeVenteFixe ? (
-          <div className="flex min-h-11 items-center text-lg font-semibold">{pointDeVenteFixe.nom}</div>
-        ) : (
+      {/* Point de vente : affiché dans l'en-tête quand il est imposé ; au choix pour le patron. */}
+      {!pointDeVenteFixe && (
+        <section className="rounded-xl border bg-background p-4">
+          <Label className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
+            <StoreIcon className="size-4" /> Point de vente
+          </Label>
           <Select value={pdvId} onValueChange={setPdvId}>
             <SelectTrigger className="h-12 w-full text-base">
               <SelectValue placeholder="Choisir" />
@@ -197,10 +200,10 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
               ))}
             </SelectContent>
           </Select>
-        )}
-      </section>
+        </section>
+      )}
 
-      {/* 2. Client */}
+      {/* 1. Client */}
       <SelecteurClient
         clients={tousClients}
         selection={client}
@@ -211,50 +214,12 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
         }}
       />
 
-      {/* 3. Date de livraison */}
+      {/* 2. Jour */}
       <section className="rounded-xl border bg-background p-4">
-        <Label
-          htmlFor="date-livraison"
-          className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground"
-        >
-          <CalendarIcon className="size-4" /> Livraison
-        </Label>
-        <div className="mb-2 grid grid-cols-3 gap-2">
-          {raccourcisDate.map((r) => (
-            <button
-              key={r.valeur}
-              type="button"
-              onClick={() => setDate(r.valeur)}
-              aria-pressed={date === r.valeur}
-              className={cn(
-                "min-h-11 whitespace-nowrap rounded-lg border px-0.5 text-xs font-medium transition-colors min-[400px]:text-sm",
-                date === r.valeur ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
-              )}
-            >
-              {r.libelle}
-            </button>
-          ))}
-        </div>
-        {/* Le champ date natif (mal aligné sur iPhone) est invisible par-dessus un affichage maîtrisé ;
-            le toucher ouvre toujours le sélecteur de date du téléphone. */}
-        <div className="relative flex h-12 items-center justify-between gap-2 rounded-lg border px-3 focus-within:ring-2 focus-within:ring-ring">
-          <span className="truncate text-base font-medium first-letter:uppercase">{formatDate(date)}</span>
-          <CalendarIcon className="size-5 shrink-0 text-muted-foreground" />
-          <input
-            id="date-livraison"
-            type="date"
-            value={date}
-            min={aujourdhui()}
-            onChange={(e) => e.target.value && setDate(e.target.value)}
-            onClick={(e) => {
-              try {
-                e.currentTarget.showPicker?.()
-              } catch {}
-            }}
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-            aria-label={`Date de livraison : ${formatDate(date)}`}
-          />
-        </div>
+        <h2 className="mb-3 flex items-center gap-2 text-base font-semibold">
+          <Etape n={2} /> Pour quel jour ?
+        </h2>
+        <ChoixJour valeur={date} surChoix={setDate} />
 
         <div className="mt-3 rounded-lg border p-3">
           <label className="flex min-h-11 cursor-pointer items-center justify-between gap-3">
@@ -306,8 +271,11 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
         </div>
       </section>
 
-      {/* 4. Produits */}
+      {/* 3. Produits */}
       <section className="rounded-xl border bg-background">
+        <h2 className="flex items-center gap-2 px-4 pt-4 pb-3 text-base font-semibold">
+          <Etape n={3} /> Produits
+        </h2>
         {parCategorie.length === 0 && (
           <p className="p-4 text-sm text-muted-foreground">Aucun produit actif dans le catalogue.</p>
         )}
@@ -320,7 +288,8 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
               {groupe.produits.map((p) => {
                 const q = quantites[p.id] ?? 0
                 return (
-                  <li key={p.id} className={cn("flex items-center gap-3 px-4 py-2", q > 0 && "bg-primary/5")}>
+                  <li key={p.id} className={cn("px-4 py-2", q > 0 && "bg-primary/5")}>
+                    <div className="flex items-center gap-3">
                     <div className="min-w-0 flex-1">
                       <div className={cn("line-clamp-2 leading-tight font-medium", q > 0 && "font-semibold")}>{p.nom}</div>
                       <div className="text-xs text-muted-foreground">
@@ -352,6 +321,42 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
                         <PlusIcon className="size-5" />
                       </Button>
                     </div>
+                    </div>
+                    {q > 0 &&
+                      (noteOuverte === p.id || notesLignes[p.id] ? (
+                        <div className="mt-2 flex items-center gap-2">
+                          <MessageSquareIcon className="size-4 shrink-0 text-amber-600" />
+                          <input
+                            value={notesLignes[p.id] ?? ""}
+                            onChange={(e) => setNotesLignes((n) => ({ ...n, [p.id]: e.target.value.slice(0, 200) }))}
+                            onBlur={() => setNoteOuverte(null)}
+                            autoFocus={noteOuverte === p.id}
+                            placeholder={`Précision pour ${p.nom.toLowerCase()} : bien cuit…`}
+                            aria-label={`Précision pour ${p.nom}`}
+                            className="h-11 min-w-0 flex-1 rounded-lg border border-amber-300 bg-amber-50 px-3 text-base outline-none focus:ring-2 focus:ring-amber-400 dark:border-amber-700 dark:bg-amber-950/30"
+                          />
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            className="size-11 shrink-0"
+                            aria-label={`Retirer la précision pour ${p.nom}`}
+                            onClick={() => {
+                              setNotesLignes((n) => ({ ...n, [p.id]: "" }))
+                              setNoteOuverte(null)
+                            }}
+                          >
+                            <XIcon className="size-4" />
+                          </Button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setNoteOuverte(p.id)}
+                          className="mt-1 inline-flex min-h-9 items-center gap-1.5 text-sm font-medium text-muted-foreground hover:text-foreground"
+                        >
+                          <MessageSquareIcon className="size-4" /> Ajouter une précision
+                        </button>
+                      ))}
                   </li>
                 )
               })}
@@ -360,19 +365,30 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
         ))}
       </section>
 
-      {/* 5. Notes */}
-      <section className="rounded-xl border bg-background p-4">
-        <Label htmlFor="notes" className="mb-2 block text-xs uppercase tracking-wide text-muted-foreground">
-          Notes
-        </Label>
-        <Textarea
-          id="notes"
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          placeholder="Bien cuit, tranché, à retirer à 11h…"
-          className="min-h-20 text-base"
-        />
-      </section>
+      {/* Note pour toute la commande (facultative) */}
+      {noteGenerale || notes ? (
+        <section className="rounded-xl border bg-background p-4">
+          <Label htmlFor="notes" className="mb-2 block text-xs uppercase tracking-wide text-muted-foreground">
+            Note pour toute la commande
+          </Label>
+          <Textarea
+            id="notes"
+            value={notes}
+            autoFocus={noteGenerale && !notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="À retirer à 11h, payé…"
+            className="min-h-20 text-base"
+          />
+        </section>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setNoteGenerale(true)}
+          className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-dashed bg-background text-sm font-medium text-muted-foreground"
+        >
+          <MessageSquareIcon className="size-4" /> Note pour toute la commande (facultatif)
+        </button>
+      )}
 
       {/* 6–7. Total + envoi, collés en bas au-dessus de la navigation */}
       <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-20 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur">
@@ -390,8 +406,8 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
           disabled={!pret}
           onClick={() => setConfirmation(true)}
         >
-          <SendIcon className="size-5" />
-          {client ? "Envoyer au fornil" : "Choisissez un client"}
+          {!manque && <SendIcon className="size-5" />}
+          {manque ?? "Envoyer au fornil"}
         </Button>
       </div>
 
@@ -410,6 +426,7 @@ export function FormulaireCommande({ produits, clients, pointsDeVente, pointDeVe
                 <span>
                   <span className="font-semibold tabular-nums">{formatQuantite(l.quantite)}</span>
                   {l.produit.unite !== "pièce" && ` ${formatUnite(l.produit.unite, l.quantite)}`} × {l.produit.nom}
+                  {l.note && <span className="block text-sm italic text-amber-700 dark:text-amber-300">« {l.note} »</span>}
                 </span>
                 <span className="tabular-nums text-muted-foreground">
                   {formatPrix(arrondi(l.quantite * l.prix_ht * (1 + l.tva / 100)))}
@@ -479,4 +496,76 @@ function ChampQuantite({
 
 export function libelleJoursRepet(jours: number[]): string {
   return [...jours].sort().map((j) => NOMS_JOURS_SEMAINE[j]).join(", ")
+}
+
+/** Pastille de numéro d'étape. */
+function Etape({ n }: { n: number }) {
+  return (
+    <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+      {n}
+    </span>
+  )
+}
+
+/**
+ * Choix du jour en un toucher : aujourd'hui, demain et les 5 jours suivants (« Sam. 13 »),
+ * plus « Autre date » qui ouvre le calendrier du téléphone.
+ */
+function ChoixJour({ valeur, surChoix }: { valeur: string; surChoix: (jour: string) => void }) {
+  const ref = aujourdhui()
+  const jours = Array.from({ length: 7 }, (_, i) => ajouterJours(ref, i))
+  const autre = !jours.includes(valeur)
+  const libelle = (j: string, i: number) =>
+    i === 0 ? ["Auj.", formatJourMoisCourt(j)] : i === 1 ? ["Demain", formatJourMoisCourt(j)] : [formatJourSemaine(j).slice(0, 3) + ".", formatJourMoisCourt(j)]
+
+  return (
+    <div>
+      <div className="grid grid-cols-4 gap-2">
+        {jours.map((j, i) => {
+          const [haut, bas] = libelle(j, i)
+          const actif = j === valeur
+          return (
+            <button
+              key={j}
+              type="button"
+              onClick={() => surChoix(j)}
+              aria-pressed={actif}
+              aria-label={`${formatJourSemaine(j)} ${formatJourMoisCourt(j)}`}
+              className={cn(
+                "flex min-h-14 min-w-0 flex-col items-center justify-center rounded-lg border px-1 transition-colors",
+                actif ? "border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
+              )}
+            >
+              <span className="text-sm font-semibold leading-tight">{haut}</span>
+              <span className={cn("text-xs leading-tight", !actif && "text-muted-foreground")}>{bas}</span>
+            </button>
+          )
+        })}
+        <label
+          className={cn(
+            "relative flex min-h-14 min-w-0 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-1 transition-colors focus-within:ring-2 focus-within:ring-ring",
+            autre ? "border-solid border-primary bg-primary text-primary-foreground" : "hover:bg-muted",
+          )}
+        >
+          <CalendarIcon className="size-4" />
+          <span className="text-xs font-semibold leading-tight">{autre ? formatJourMoisCourt(valeur) : "Autre"}</span>
+          <input
+            id="date-livraison"
+            type="date"
+            value={valeur}
+            min={ref}
+            onChange={(e) => e.target.value && surChoix(e.target.value)}
+            onClick={(e) => {
+              try {
+                e.currentTarget.showPicker?.()
+              } catch {}
+            }}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            aria-label="Choisir une autre date"
+          />
+        </label>
+      </div>
+      <p className="mt-2 text-center text-base font-semibold first-letter:uppercase">{formatDate(valeur)}</p>
+    </div>
+  )
 }

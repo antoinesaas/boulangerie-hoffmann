@@ -49,6 +49,7 @@ export function CarteCommande({ commande, actions, afficherDate, afficherPointDe
               {l.produit && l.produit.unite !== "pièce" && (
                 <span className="text-muted-foreground"> ({formatUnite(l.produit.unite, l.quantite)})</span>
               )}
+              {l.note && <span className="block text-sm italic text-amber-700 dark:text-amber-300">« {l.note} »</span>}
             </span>
           </li>
         ))}

@@ -1,6 +1,6 @@
 "use client"
 
-import { PhoneIcon, SearchIcon, UserIcon, UserPlusIcon, XIcon } from "lucide-react"
+import { PhoneIcon, SearchIcon, UserPlusIcon, XIcon } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { ModalNouveauClient } from "@/components/clients/ModalNouveauClient"
 import { Badge } from "@/components/ui/badge"
@@ -60,9 +60,9 @@ export function SelecteurClient({ clients, selection, surSelection, surNouveauCl
   if (selection) {
     return (
       <section className="rounded-xl border bg-background p-4">
-        <Label className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
-          <UserIcon className="size-4" /> Client
-        </Label>
+        <h2 className="mb-2 flex items-center gap-2 text-base font-semibold">
+          <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">1</span> Qui commande ?
+        </h2>
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <div className="truncate text-lg font-semibold">{selection.nom}</div>
@@ -94,11 +94,8 @@ export function SelecteurClient({ clients, selection, surSelection, surNouveauCl
 
   return (
     <section className="rounded-xl border bg-background p-4">
-      <Label
-        htmlFor="recherche-client"
-        className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground"
-      >
-        <UserIcon className="size-4" /> Client
+      <Label htmlFor="recherche-client" className="mb-2 flex items-center gap-2 text-base font-semibold">
+        <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">1</span> Qui commande ?
       </Label>
       <div className="flex gap-2">
         <div className="relative flex-1">

@@ -2,10 +2,12 @@
 
 import {
   CheckIcon,
+  ChevronDownIcon,
   Loader2Icon,
   PrinterIcon,
   StoreIcon,
   TruckIcon,
+  Undo2Icon,
   Volume2Icon,
   VolumeXIcon,
   WheatIcon,
@@ -16,17 +18,16 @@ import { BandeauJours, NB_JOURS_BANDEAU } from "@/components/calendrier/BandeauJ
 import { MenuUtilisateur } from "@/components/layout/MenuUtilisateur"
 import { BoutonTheme } from "@/components/ThemeProvider"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   aPreparer,
   commandesPretes,
   grouperParDestination,
-  notesParProduit,
+  planProduction,
   productionParDestination,
   recapProduction,
-  type Destination,
-  type LigneAProduire,
+  type PartDestination,
   type ProductionDestination,
+  type ProduitAProduire,
 } from "@/lib/fornil"
 import { changerStatut, useCommandes } from "@/lib/hooks/useCommandes"
 import { useProduction } from "@/lib/hooks/useProduction"
@@ -39,6 +40,7 @@ import {
   formatJourSemaine,
   formatQuantite,
   formatUnite,
+  libelleJour,
 } from "@/lib/utils"
 import {
   type PointDeVente,
@@ -99,7 +101,7 @@ export function VueFornil({ pointsDeVente, utilisateur }: Props) {
           <WheatIcon className="hidden size-7 sm:block print:hidden" />
           <div className="min-w-0 flex-1 basis-56">
             <h1 className="text-xl font-bold first-letter:uppercase lg:text-2xl">
-              <span className="print:hidden">{formatDate(jour)}</span>
+              <span className="print:hidden">{formatDate(jourActif)}</span>
               <span className="hidden print:inline">Fornil — {formatDate(jourActif)}</span>
             </h1>
             <p className="flex flex-wrap items-center gap-x-2 text-base text-muted-foreground print:hidden">
@@ -110,7 +112,7 @@ export function VueFornil({ pointsDeVente, utilisateur }: Props) {
                 )}
                 title={realtime === "connecte" ? "Temps réel actif" : "Temps réel déconnecté"}
               />
-              {formatJourSemaine(jourActif)} {formatJourMoisCourt(jourActif)} ·{" "}
+              {libelleJour(jourActif, jour)} ·{" "}
               <strong className="text-foreground tabular-nums">{resteProduits.length}</strong> produit
               {resteProduits.length > 1 ? "s" : ""} à faire ·{" "}
               <strong className="text-foreground tabular-nums">{destinationsAPreparer.length}</strong> magasin
@@ -151,7 +153,7 @@ export function VueFornil({ pointsDeVente, utilisateur }: Props) {
         ) : duJour.length === 0 ? (
           <p className="py-20 text-center text-2xl text-muted-foreground">Aucune commande pour ce jour.</p>
         ) : (
-          <OngletProduire recap={lignesProduction} production={production} pointer={pointer} marquer={marquer} />
+          <OngletProduire production={production} pointer={pointer} marquer={marquer} />
         )}
       </main>
     </div>
@@ -190,285 +192,275 @@ function useAlerteNouvellesCommandes(
 type Pointer = (destination: string, produitId: string, quantite: number) => Promise<unknown>
 type Marquer = (ids: string[], statut: StatutCommande) => Promise<boolean>
 
+/** Un changement de pointage : une part (destination × produit) passe à une quantité faite. */
+interface Pointage {
+  destination: ProductionDestination
+  produit_id: string
+  quantite: number
+}
+
 /**
- * Onglet « À produire » : en haut le bandeau du total restant (tous magasins),
- * puis une carte par magasin / client livré avec ses quantités et un bouton « Fini » par produit.
+ * Feuille du fornil. En haut : où ça part (une pastille par magasin / client livré, verte quand tout est prêt).
+ * Puis une ligne par produit : combien il en reste à faire et la part de chaque destination.
+ * Toucher une part la marque finie ; « Tout fini » valide la ligne entière.
  */
 function OngletProduire({
-  recap,
   production,
   pointer,
   marquer,
 }: {
-  recap: LigneAProduire[]
   production: ProductionDestination[]
   pointer: Pointer
   marquer: Marquer
 }) {
-  const [partiel, setPartiel] = useState<{ destination: Destination; ligne: LigneAProduire } | null>(null)
-  const boutiques = production.filter((p) => !p.destination.livraison)
-  const livraisons = production.filter((p) => p.destination.livraison)
+  const plan = useMemo(() => planProduction(production), [production])
+  const aFaire = plan.filter((p) => p.reste > 0)
+  const finis = plan.filter((p) => p.reste <= 0)
+  const [finisOuverts, setFinisOuverts] = useState(false)
 
-  /** Valide une ligne ; les commandes dont tous les produits sont finis passent « prêtes » chez la vendeuse. */
-  async function valider(p: ProductionDestination, l: LigneAProduire, quantite: number) {
-    const avant = l.faite
-    await pointer(p.destination.cle, l.produit_id, quantite)
-    const lignesApres = p.lignes.map((x) =>
-      x.produit_id === l.produit_id ? { ...x, faite: quantite, reste: Math.max(0, x.total - quantite) } : x,
-    )
-    const ids = commandesPretes(p.destination, lignesApres).map((c) => c.id)
-    if (ids.length) await marquer(ids, "preparee")
-    const toutPret = lignesApres.every((x) => x.reste <= 0)
-    toast.success(
-      toutPret
-        ? `${p.destination.nom} : tout est prêt`
-        : `${p.destination.nom} : ${formatQuantite(quantite - avant)} ${l.nom}` +
-            (ids.length ? ` · ${ids.length} commande${ids.length > 1 ? "s" : ""} prête${ids.length > 1 ? "s" : ""}` : ""),
-      {
-        action: {
-          label: "Annuler",
-          onClick: () => {
-            void pointer(p.destination.cle, l.produit_id, avant)
-            if (ids.length) void marquer(ids, "en_attente")
-          },
+  /**
+   * Applique des pointages, puis met à jour les commandes chez la vendeuse :
+   * « prête » dès que tous ses produits sont finis, remise « en attente » si on annule une part.
+   */
+  async function appliquer(pointages: Pointage[], message: string) {
+    const avant = pointages.map((x) => ({
+      ...x,
+      quantite: x.destination.lignes.find((l) => l.produit_id === x.produit_id)?.faite ?? 0,
+    }))
+    await Promise.all(pointages.map((x) => pointer(x.destination.destination.cle, x.produit_id, x.quantite)))
+
+    const pretes: string[] = []
+    const remises: string[] = []
+    for (const p of production) {
+      const siens = pointages.filter((x) => x.destination === p)
+      if (siens.length === 0) continue
+      const lignesApres = p.lignes.map((l) => {
+        const x = siens.find((y) => y.produit_id === l.produit_id)
+        return x ? { ...l, faite: x.quantite, reste: Math.max(0, l.total - x.quantite) } : l
+      })
+      pretes.push(...commandesPretes(p.destination, lignesApres).map((c) => c.id))
+      const annules = new Set(siens.filter((x) => x.quantite === 0).map((x) => x.produit_id))
+      remises.push(
+        ...p.destination.commandes
+          .filter((c) => c.statut === "preparee" && c.lignes.some((l) => annules.has(l.produit_id)))
+          .map((c) => c.id),
+      )
+    }
+    if (pretes.length) await marquer(pretes, "preparee")
+    if (remises.length) await marquer(remises, "en_attente")
+
+    toast.success(message, {
+      description: pretes.length
+        ? `${pretes.length} commande${pretes.length > 1 ? "s" : ""} prête${pretes.length > 1 ? "s" : ""} chez la vendeuse`
+        : undefined,
+      action: {
+        label: "Annuler",
+        onClick: () => {
+          void Promise.all(avant.map((x) => pointer(x.destination.destination.cle, x.produit_id, x.quantite)))
+          if (pretes.length) void marquer(pretes, "en_attente")
+          if (remises.length) void marquer(remises, "preparee")
         },
       },
+    })
+  }
+
+  const destinationDe = (cle: string) => production.find((p) => p.destination.cle === cle)!
+
+  function basculerPart(produit: ProduitAProduire, part: PartDestination) {
+    const finie = part.reste <= 0
+    void appliquer(
+      [{ destination: destinationDe(part.cle), produit_id: produit.produit_id, quantite: finie ? 0 : part.total }],
+      finie
+        ? `${produit.nom} pour ${part.nom} : remis à faire`
+        : `${formatQuantite(part.total)} ${produit.nom} pour ${part.nom} : fini`,
+    )
+  }
+
+  function toutFini(produit: ProduitAProduire) {
+    void appliquer(
+      produit.parts
+        .filter((x) => x.reste > 0)
+        .map((x) => ({ destination: destinationDe(x.cle), produit_id: produit.produit_id, quantite: x.total })),
+      `${formatQuantite(produit.reste)} ${produit.nom} : fini`,
+    )
+  }
+
+  function remettre(produit: ProduitAProduire) {
+    void appliquer(
+      produit.parts.map((x) => ({ destination: destinationDe(x.cle), produit_id: produit.produit_id, quantite: 0 })),
+      `${produit.nom} : remis à faire`,
     )
   }
 
   return (
     <div className="space-y-6">
-      <BandeauTotal recap={recap} />
+      <Departs production={production} />
 
-      {[
-        { titre: "Magasins", Icone: StoreIcon, liste: boutiques },
-        { titre: "Livraisons", Icone: TruckIcon, liste: livraisons },
-      ].map(({ titre, Icone, liste }) =>
-        liste.length === 0 ? null : (
-          <section key={titre} className="space-y-3">
-            <h2 className="flex items-center gap-2 text-2xl font-bold">
-              <Icone className="size-6" /> {titre}
-            </h2>
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3 print:block print:space-y-3">
-              {liste.map((p) => (
-                <CarteProduction
-                  key={p.destination.cle}
-                  production={p}
-                  surFini={(l) => void valider(p, l, l.total)}
-                  surPartiel={(l) => setPartiel({ destination: p.destination, ligne: l })}
-                  surRemettre={(l) => void pointer(p.destination.cle, l.produit_id, 0)}
-                />
-              ))}
-            </div>
-          </section>
-        ),
+      {aFaire.length === 0 ? (
+        <div className="rounded-2xl border-2 border-emerald-500/40 bg-emerald-50 p-6 text-center text-2xl font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100">
+          <CheckIcon className="mx-auto mb-2 size-9" /> Tout est produit pour ce jour.
+        </div>
+      ) : (
+        <section className="section-fornil space-y-3">
+          <h2 className="flex items-baseline justify-between gap-3 text-2xl font-bold">
+            À produire
+            <span className="text-base font-medium text-muted-foreground">
+              {aFaire.length} produit{aFaire.length > 1 ? "s" : ""}
+            </span>
+          </h2>
+          <div className="grid gap-3 lg:grid-cols-2 print:block">
+            {aFaire.map((p) => (
+              <LigneProduction
+                key={p.produit_id}
+                produit={p}
+                surPart={(part) => basculerPart(p, part)}
+                surToutFini={() => toutFini(p)}
+              />
+            ))}
+          </div>
+        </section>
       )}
 
-      <DialogPartiel
-        ligne={partiel?.ligne ?? null}
-        titre={partiel ? `${partiel.ligne.nom} — ${partiel.destination.nom}` : ""}
-        surFermer={() => setPartiel(null)}
-        surValider={(n) => {
-          const p = production.find((x) => x.destination.cle === partiel?.destination.cle)
-          if (p && partiel) void valider(p, partiel.ligne, Math.min(partiel.ligne.total, partiel.ligne.faite + n))
-          setPartiel(null)
-        }}
-      />
+      {finis.length > 0 && (
+        <section className="print:hidden">
+          <button
+            onClick={() => setFinisOuverts((o) => !o)}
+            className="flex min-h-12 w-full items-center gap-2 rounded-xl border bg-card px-4 text-left text-lg font-semibold"
+            aria-expanded={finisOuverts}
+          >
+            <CheckIcon className="size-5 text-emerald-600" />
+            Fini ({finis.length})
+            <ChevronDownIcon className={cn("ml-auto size-5 transition-transform", finisOuverts && "rotate-180")} />
+          </button>
+          {finisOuverts && (
+            <ul className="mt-2 divide-y rounded-xl border bg-card">
+              {finis.map((p) => (
+                <li key={p.produit_id} className="flex items-center gap-3 px-4 py-2">
+                  <span className="min-w-14 text-right text-xl font-bold tabular-nums">{formatQuantite(p.total)}</span>
+                  <span className="flex-1 text-lg">{p.nom}</span>
+                  <Button variant="outline" className="h-11" onClick={() => remettre(p)}>
+                    <Undo2Icon /> Remettre
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
     </div>
   )
 }
 
-/** Bandeau du haut : ce qu'il reste à produire au total, tous magasins confondus. */
-function BandeauTotal({ recap }: { recap: LigneAProduire[] }) {
-  const restant = recap.filter((l) => l.reste > 0)
-  if (restant.length === 0) {
-    return (
-      <div className="rounded-2xl border-2 border-emerald-500/40 bg-emerald-50 p-6 text-center text-2xl font-semibold text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100">
-        <CheckIcon className="mx-auto mb-2 size-9" /> Tout est produit pour ce jour.
-      </div>
-    )
-  }
+/** Où ça part : une pastille par destination, verte quand tout ce qui lui revient est fini. */
+function Departs({ production }: { production: ProductionDestination[] }) {
   return (
-    <section className="rounded-2xl border-2 bg-card p-4 print:break-after-page">
-      <h2 className="mb-3 text-base font-bold uppercase tracking-wide text-muted-foreground sm:text-lg">
-        Reste à produire — total (reste / commandé)
-      </h2>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        {recap.map((l) => (
-          <div key={l.produit_id} className={cn("rounded-xl bg-muted/60 p-3", l.reste <= 0 && "opacity-40")}>
-            <div className="whitespace-nowrap text-3xl font-black tabular-nums leading-none sm:text-4xl">
-              {l.reste <= 0 ? <CheckIcon className="inline size-8 text-emerald-600" /> : formatQuantite(l.reste)}
-              <span className="text-base font-semibold text-muted-foreground sm:text-lg"> / {formatQuantite(l.total)}</span>
-            </div>
-            <div className="mt-1 text-base font-medium leading-tight">
-              {l.nom}
-              {l.unite !== "pièce" && <span className="text-muted-foreground"> ({formatUnite(l.unite)})</span>}
-            </div>
-          </div>
-        ))}
-      </div>
+    <section aria-label="Départs" className="print:hidden">
+      <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">Départs</h2>
+      <ul className="flex flex-wrap gap-2">
+        {production.map(({ destination: d, lignes }) => {
+          const restants = lignes.filter((l) => l.reste > 0).length
+          const pret = restants === 0
+          const Icone = d.livraison ? TruckIcon : StoreIcon
+          return (
+            <li
+              key={d.cle}
+              className={cn(
+                "flex min-h-12 items-center gap-2 rounded-xl border-2 px-3 text-base",
+                pret
+                  ? "border-emerald-500/50 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100"
+                  : "bg-card",
+              )}
+            >
+              {pret ? <CheckIcon className="size-5 text-emerald-600" /> : <Icone className="size-5 text-muted-foreground" />}
+              <span className="font-semibold">{d.nom}</span>
+              <span className={cn("text-sm", !pret && "text-muted-foreground")}>
+                {pret ? "prêt à partir" : `${restants} produit${restants > 1 ? "s" : ""} à finir`}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }
 
-/** Carte d'un magasin : quantités à produire pour lui (commandes + habituelle), validables ligne par ligne. */
-function CarteProduction({
-  production,
-  surFini,
-  surPartiel,
-  surRemettre,
+/** Une ligne de la feuille : reste à faire, parts par destination (touchables), notes. */
+function LigneProduction({
+  produit,
+  surPart,
+  surToutFini,
 }: {
-  production: ProductionDestination
-  surFini: (l: LigneAProduire) => void
-  surPartiel: (l: LigneAProduire) => void
-  surRemettre: (l: LigneAProduire) => void
+  produit: ProduitAProduire
+  surPart: (part: PartDestination) => void
+  surToutFini: () => void
 }) {
-  const { destination, lignes } = production
-  const restantes = lignes.filter((l) => l.reste > 0)
-  const finies = lignes.filter((l) => l.reste <= 0)
-  const notes = notesParProduit(destination)
-
-  if (restantes.length === 0) {
-    return (
-      <article className="flex items-center gap-3 rounded-2xl border-2 border-emerald-500/40 bg-emerald-50/60 p-4 dark:bg-emerald-950/30 print:hidden">
-        <CheckIcon className="size-7 shrink-0 text-emerald-600" />
-        <div className="min-w-0 flex-1">
-          <div className="text-xl font-semibold">{destination.nom} · tout est prêt</div>
-          <div className="truncate text-sm text-muted-foreground">
-            {finies.map((l) => `${formatQuantite(l.total)} ${l.nom}`).join(" · ")}
-          </div>
-        </div>
-      </article>
-    )
-  }
-
   return (
-    <article className="carte-fornil flex flex-col rounded-2xl border-2 bg-card p-4 shadow-sm">
-      <header className="mb-2 flex items-baseline justify-between gap-3">
-        <h3 className="text-2xl font-bold">{destination.nom}</h3>
-        {destination.livraison && destination.commandes[0]?.point_de_vente && (
-          <span className="text-sm text-muted-foreground">via {destination.commandes[0].point_de_vente.nom}</span>
-        )}
-      </header>
+    <article className="carte-fornil rounded-2xl border-2 bg-card p-4 shadow-sm">
+      <div className="flex items-center gap-4">
+        <div className="min-w-20 text-right leading-none">
+          <div className="text-5xl font-black tabular-nums">{formatQuantite(produit.reste)}</div>
+          {produit.faite > 0 && (
+            <div className="mt-1 text-sm text-muted-foreground tabular-nums">sur {formatQuantite(produit.total)}</div>
+          )}
+        </div>
+        <h3 className="min-w-0 flex-1 text-2xl font-bold leading-tight">
+          {produit.nom}
+          {produit.unite !== "pièce" && (
+            <span className="text-lg font-medium text-muted-foreground"> ({formatUnite(produit.unite)})</span>
+          )}
+        </h3>
+        <Button
+          onClick={surToutFini}
+          className="h-14 shrink-0 rounded-xl bg-emerald-600 px-4 text-lg font-bold text-white hover:bg-emerald-700 print:hidden"
+          aria-label={`Tout fini : ${produit.nom}`}
+        >
+          <CheckIcon className="size-6 stroke-[3]" /> <span className="hidden sm:inline">Tout</span> fini
+        </Button>
+      </div>
 
-      <ul className="divide-y">
-        {restantes.map((l) => (
-          <li key={l.produit_id} className="flex items-center gap-3 py-2">
-            <button
-              onClick={() => surPartiel(l)}
-              className="min-w-16 text-right text-4xl font-black tabular-nums leading-none"
-              aria-label={`${formatQuantite(l.reste)} ${l.nom} à faire pour ${destination.nom}. Indiquer une partie faite`}
-            >
-              {formatQuantite(l.reste)}
-            </button>
-            <div className="min-w-0 flex-1">
-              <div className="text-xl font-semibold leading-tight">{l.nom}</div>
-              {l.faite > 0 && (
-                <div className="text-sm text-muted-foreground">
-                  {formatQuantite(l.faite)} déjà faits sur {formatQuantite(l.total)}
-                </div>
-              )}
-              {notes.get(l.produit_id)?.map((n) => (
-                <div
-                  key={n.commande_id}
-                  className="mt-1 rounded-md bg-amber-100/80 px-2 py-0.5 text-base text-amber-950 dark:bg-amber-500/15 dark:text-amber-100"
-                >
-                  <strong className="tabular-nums">{formatQuantite(n.quantite)}</strong> <em>{n.note}</em>
-                  {n.client && <span className="opacity-70"> — {n.client}</span>}
-                </div>
-              ))}
-            </div>
-            <Button
-              onClick={() => surFini(l)}
-              className="h-14 shrink-0 rounded-xl bg-emerald-600 px-4 text-lg font-bold text-white hover:bg-emerald-700 print:hidden"
-              aria-label={`${l.nom} fini pour ${destination.nom}`}
-            >
-              <CheckIcon className="size-6 stroke-[3]" /> Fini
-            </Button>
-          </li>
-        ))}
+      <ul className="mt-3 flex flex-wrap gap-2" aria-label={`Où partent les ${produit.nom}`}>
+        {produit.parts.map((part) => {
+          const finie = part.reste <= 0
+          const Icone = part.livraison ? TruckIcon : StoreIcon
+          return (
+            <li key={part.cle}>
+              <button
+                onClick={() => surPart(part)}
+                aria-pressed={finie}
+                aria-label={`${formatQuantite(part.total)} ${produit.nom} pour ${part.nom}${finie ? ", fini. Remettre à faire" : ". Marquer fini"}`}
+                className={cn(
+                  "flex min-h-12 items-center gap-2 rounded-xl border-2 px-3 text-lg transition-colors",
+                  finie
+                    ? "border-emerald-500/50 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100"
+                    : "bg-background hover:bg-muted",
+                )}
+              >
+                {finie ? <CheckIcon className="size-5 text-emerald-600" /> : <Icone className="size-5 text-muted-foreground" />}
+                <span className={cn("font-medium", finie && "line-through decoration-2")}>{part.nom}</span>
+                <span className="font-black tabular-nums">{formatQuantite(part.total)}</span>
+              </button>
+            </li>
+          )
+        })}
       </ul>
 
-      {finies.length > 0 && (
-        <p className="mt-3 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground print:hidden">
-          <CheckIcon className="size-4 text-emerald-600" /> Fini :
-          {finies.map((l) => (
-            <button
-              key={l.produit_id}
-              onClick={() => surRemettre(l)}
-              className="underline decoration-dotted underline-offset-4"
-              title="Remettre à faire"
+      {produit.notes.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {produit.notes.map((n) => (
+            <li
+              key={n.commande_id}
+              className="rounded-lg bg-amber-100/80 px-3 py-1.5 text-base text-amber-950 dark:bg-amber-500/15 dark:text-amber-100"
             >
-              {formatQuantite(l.total)} {l.nom}
-            </button>
+              <strong className="tabular-nums">{formatQuantite(n.quantite)}</strong> <em>{n.note}</em>
+              <span className="opacity-75">
+                {" "}
+                — {n.client ? `${n.client} · ` : ""}
+                {n.destination}
+              </span>
+            </li>
           ))}
-        </p>
+        </ul>
       )}
     </article>
-  )
-}
-
-/** « J'en ai fait X » : avance le décompte d'une partie seulement. */
-function DialogPartiel({
-  ligne,
-  titre,
-  surFermer,
-  surValider,
-}: {
-  ligne: LigneAProduire | null
-  titre?: string
-  surFermer: () => void
-  surValider: (quantite: number) => void
-}) {
-  const [texte, setTexte] = useState("")
-  const n = Number(texte.replace(",", "."))
-  const valide = Number.isFinite(n) && n > 0
-
-  return (
-    <Dialog
-      open={ligne !== null}
-      onOpenChange={(o) => {
-        if (!o) {
-          setTexte("")
-          surFermer()
-        }
-      }}
-    >
-      <DialogContent className="sm:max-w-md">
-        <DialogHeader>
-          <DialogTitle className="text-2xl">{titre || ligne?.nom}</DialogTitle>
-        </DialogHeader>
-        <p className="text-lg">
-          Reste <strong>{ligne ? formatQuantite(ligne.reste) : ""}</strong> à faire. Combien viennent d&apos;être faits ?
-        </p>
-        <input
-          inputMode="decimal"
-          autoFocus
-          value={texte}
-          onChange={(e) => setTexte(e.target.value)}
-          className="h-16 w-full rounded-xl border bg-background text-center text-4xl font-bold tabular-nums outline-none focus:ring-2 focus:ring-ring"
-          aria-label="Quantité faite"
-        />
-        <div className="grid grid-cols-4 gap-2">
-          {[5, 10, 20, 50].map((q) => (
-            <Button key={q} variant="outline" className="h-12 text-lg" onClick={() => setTexte(String(q))}>
-              {q}
-            </Button>
-          ))}
-        </div>
-        <DialogFooter>
-          <Button
-            className="h-14 w-full text-lg"
-            disabled={!valide}
-            onClick={() => {
-              surValider(n)
-              setTexte("")
-            }}
-          >
-            Valider
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   )
 }

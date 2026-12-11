@@ -101,6 +101,8 @@ export interface LigneCommande {
   quantite: number
   prix_unitaire_ht: number
   tva: number
+  /** Précision sur ce produit (« bien cuite »), vue par le fornil sous la ligne du produit. */
+  note: string | null
 }
 
 // Jointures utilisées par l'UI ----------------------------------
@@ -175,6 +177,7 @@ export interface LigneVenteProduitJour {
 export interface LignePayload {
   produit_id: string
   quantite: number
+  note?: string | null
 }
 
 export interface CommandePayload {
@@ -222,8 +225,8 @@ export const LIBELLES_ROLE: Record<Role, string> = {
 }
 
 export const LIBELLES_STATUT: Record<StatutCommande, string> = {
-  en_attente: "En attente",
-  preparee: "Préparée",
+  en_attente: "Au fornil",
+  preparee: "Prête",
   livree: "Livrée",
   annulee: "Annulée",
 }
