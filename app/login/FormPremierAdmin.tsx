@@ -4,6 +4,7 @@ import { Loader2Icon } from "lucide-react"
 import { useActionState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { ChampMotDePasse } from "@/components/ui/champ-mot-de-passe"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { creerPremierAdmin, type EtatPremierAdmin } from "./actions"
@@ -38,10 +39,9 @@ export function FormPremierAdmin() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="mot_de_passe">Mot de passe (8 caractères minimum)</Label>
-            <Input
+            <ChampMotDePasse
               id="mot_de_passe"
               name="mot_de_passe"
-              type="password"
               autoComplete="new-password"
               minLength={8}
               required
@@ -50,10 +50,9 @@ export function FormPremierAdmin() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="confirmation">Retapez le mot de passe</Label>
-            <Input
+            <ChampMotDePasse
               id="confirmation"
               name="confirmation"
-              type="password"
               autoComplete="new-password"
               minLength={8}
               required

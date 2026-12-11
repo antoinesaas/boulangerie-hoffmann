@@ -14,6 +14,7 @@ import {
 import { EnTetePage } from "@/components/layout/EnTetePage"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { ChampMotDePasse } from "@/components/ui/champ-mot-de-passe"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -259,7 +260,7 @@ function FormCreation({
       </div>
       <div className="space-y-2">
         <Label htmlFor="u-mdp">Mot de passe (8 caractères minimum)</Label>
-        <Input id="u-mdp" name="mot_de_passe" type="text" minLength={8} required autoComplete="new-password" className="h-11" />
+        <ChampMotDePasse id="u-mdp" name="mot_de_passe" visibleParDefaut minLength={8} required autoComplete="new-password" className="h-11" />
       </div>
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-2">
@@ -326,10 +327,10 @@ function FormMotDePasse({ profil, surFin }: { profil: Profil; surFin: () => void
         <DialogTitle>Nouveau mot de passe</DialogTitle>
         <DialogDescription>{profil.email}</DialogDescription>
       </DialogHeader>
-      <Input
+      <ChampMotDePasse
         value={valeur}
         onChange={(e) => setValeur(e.target.value)}
-        type="text"
+        visibleParDefaut
         minLength={8}
         required
         autoFocus

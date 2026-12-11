@@ -4,6 +4,7 @@ import { Loader2Icon } from "lucide-react"
 import { useActionState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import { ChampMotDePasse } from "@/components/ui/champ-mot-de-passe"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { connexion, type EtatConnexion } from "./actions"
@@ -30,10 +31,9 @@ export function FormConnexion() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="mot_de_passe">Mot de passe</Label>
-            <Input
+            <ChampMotDePasse
               id="mot_de_passe"
               name="mot_de_passe"
-              type="password"
               autoComplete="current-password"
               required
               className="h-12 text-base"
