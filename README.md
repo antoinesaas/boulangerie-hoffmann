@@ -36,7 +36,8 @@ Exécuter dans l'ordre, dans **SQL Editor** (ou `supabase db push` avec la CLI l
 5. `supabase/migrations/20261024000005_appareils.sql` — appareils activés et codes d'activation
 6. `supabase/migrations/20261026000006_habituelles_production.sql` — commandes habituelles, décompte de production, type Tournée
 7. `supabase/migrations/20261026000007_production_par_destination.sql` — production validée par magasin
-5. `supabase/seed.sql` — points de vente, clients pros, produits par défaut (relançable sans doublons)
+8. `supabase/migrations/20261211000008_note_par_produit.sql` — précision par produit (« bien cuite ») suivie par les habituelles
+9. `supabase/seed.sql` — points de vente, clients pros, produits par défaut (relançable sans doublons)
 
 Les versions appliquées sont enregistrées dans `supabase_migrations.schema_migrations` (compatible `supabase db push`).
 
